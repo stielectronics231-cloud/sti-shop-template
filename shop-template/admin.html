@@ -176,7 +176,7 @@ async function syncFromSheets(){
       DB.categories = cats;
       DB.products = rows.map(r => ({ id:String(r.id), cat:catId[String(r.category||"অন্যান্য")]||1, name:String(r.name||""),
         brand:"", unit:"পিস", wholesale:Number(r.wholesale)||0, retail:Number(r.retail)||0, stock:Number(r.stock)||0,
-        img:"", desc:"", active:String(r.status||"").toLowerCase().indexOf("out")<0 ? 1 : 0 }));
+        img:String(r.img||""), desc:"", active:String(r.status||"").toLowerCase().indexOf("out")<0 ? 1 : 0 }));
       save();
     }
     try { const ann = await sheetsGet("announcements"); if(Array.isArray(ann)) { DB.announcements = ann; } } catch(e){}
@@ -331,11 +331,14 @@ function bindPhotoInputs(){
       const f = inp.files[0]; if(!f) return;
       const img = new Image();
       img.onload = () => {
-        const max = 512, sc = Math.min(1, max / Math.max(img.width, img.height));
-        const cv = document.createElement("canvas");
-        cv.width = Math.round(img.width*sc); cv.height = Math.round(img.height*sc);
-        cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
-        _prodImg = cv.toDataURL("image/jpeg", 0.85);
+        const enc = (max, q) => { const sc = Math.min(1, max / Math.max(img.width, img.height));
+          const cv = document.createElement("canvas");
+          cv.width = Math.round(img.width*sc); cv.height = Math.round(img.height*sc);
+          cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+          return cv.toDataURL("image/jpeg", q); };
+        _prodImg = enc(320, 0.72);
+        if (_prodImg.length > 45000) _prodImg = enc(240, 0.6);
+        if (_prodImg.length > 45000) { _prodImg = ""; alert("ছবিটা অনেক বড় — Sheet-এ যাবে না। আরো ছোট/সাধারণ ছবি দিন।"); return; }
         alert("ছবি তৈরি ✅ — এবার সেভ করুন");
       };
       img.src = URL.createObjectURL(f);
@@ -362,10 +365,10 @@ window.saveProd = async (id) => {
   /* ---- MUST go to Sheets, not only local ---- */
   try {
     if(id){
-      await sheetsPost({ action:"updateProduct", id:String(p.id), wholesale:p.wholesale, retail:p.retail, stock:p.stock, status:p.active?"In Stock":"Out of Stock" });
+      await sheetsPost({ action:"updateProduct", id:String(p.id), name:p.name, category:catName, wholesale:p.wholesale, retail:p.retail, stock:p.stock, status:p.active?"In Stock":"Out of Stock", img:p.img || "" });
     } else {
       await sheetsPost({ action:"addProduct", product:{ id:String(p.id), name:p.name, category:catName,
-        wholesale:p.wholesale, retail:p.retail, minQty:1, stock:p.stock, status:"In Stock" } });
+        wholesale:p.wholesale, retail:p.retail, minQty:1, stock:p.stock, status:"In Stock", img:p.img || "" } });
     }
     sheetsMode = "connected";
     if(msg) msg.innerHTML = '<span style="color:var(--accent)">✅ সেভ হয়েছে — Sheet-এও গেছে</span>';
@@ -375,7 +378,7 @@ window.saveProd = async (id) => {
   }
   _prodImg = ""; updateBadge();
   S.showProdForm = false; S.editProdId = null;
-  setTimeout(render, 800);
+  syncFromSheets(); /* সেভের পর Sheet থেকে নতুন ডেটা আনা — লাইভ অবস্থা দেখাবে */
 };
 window.delProd = async (id) => {
   const p = DB.products.find(x => String(x.id) === String(id));
@@ -605,6 +608,10 @@ window.exportData = () => {
 $("themeBtn").onclick = () => { S.dark = !S.dark; localStorage.setItem(KEY+"_dark", S.dark?"1":"0"); render(); };
 render();
 if(loggedIn) syncFromSheets();
+/* রিয়েল-টাইম: প্যানেল খোলা থাকলে Sheet থেকে নতুন ডেটা আনা (টাইপ/এডিট করার সময় নয়) */
+const _isTyping = () => { const a = document.activeElement; return a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.tagName === "SELECT"); };
+setInterval(() => { if(loggedIn && document.visibilityState === "visible" && !_isTyping() && !S.showProdForm && !S.editProdId) syncFromSheets(); }, 60000);
+document.addEventListener("visibilitychange", () => { if(loggedIn && !document.hidden && !_isTyping() && !S.showProdForm && !S.editProdId) syncFromSheets(); });
 </script>
 </body>
 </html>

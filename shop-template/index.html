@@ -149,9 +149,9 @@ function mapSheetProducts(rows){
   rows.forEach(r => { const c = String(r.category||"অন্যান্য"); if(!(c in catId)){ catId[c] = cats.length+1; cats.push({id:catId[c], name:c}); } });
   return { cats, prods: rows.map(r => ({ id:String(r.id), cat:catId[String(r.category||"অন্যান্য")]||1,
     name:String(r.name||""), brand:"", unit:"পিস", wholesale:Number(r.wholesale)||0, retail:Number(r.retail)||0,
-    stock:Number(r.stock)||0, img:"", desc:"", active:String(r.status||"").toLowerCase().indexOf("out")<0 ? 1 : 0 })) };
+    stock:Number(r.stock)||0, img:String(r.img||""), desc:"", active:String(r.status||"").toLowerCase().indexOf("out")<0 ? 1 : 0 })) };
 }
-async function syncFromSheets(){
+let firstSyncDone = false; async function syncFromSheets(){
   try {
     const rows = await sheetsGet("products");
     if(Array.isArray(rows) && rows.length){ const m = mapSheetProducts(rows); DB.categories = m.cats; DB.products = m.prods; save(); }
@@ -164,7 +164,7 @@ async function syncFromSheets(){
       if(Array.isArray(ann)) S.announcements = ann.filter(a => String(a.active||"1") !== "0" && String(a.active||"").toLowerCase() !== "false"); } catch(e){}
     sheetsMode = "connected";
   } catch(e){ sheetsMode = "offline"; }
-  updateBadge(); render();
+  firstSyncDone = true; updateBadge(); render();
 }
 async function syncMySheetData(){
   if(!S.customer || sheetsMode !== "connected") return;
@@ -233,6 +233,7 @@ function render(){
   else a.innerHTML = ann + viewShop();
 }
 function viewShop(){
+  if(!firstSyncDone) return '<div class="card">⏳ পণ্য লোড হচ্ছে…</div>';
   const list = DB.products.filter(p => p.active && (!S.cat || p.cat===S.cat) && (!S.q || (p.name+" "+(p.brand||"")).toLowerCase().includes(S.q.toLowerCase())));
   return '<input id="search" placeholder="🔍 পণ্য খুঁজুন..." value="'+esc(S.q)+'" oninput="setQ(this.value)">'
   + '<div class="chips"><button class="chip '+(S.cat===null?"on":"")+'" onclick="setCat(null)">সব</button>'
@@ -242,7 +243,7 @@ function viewShop(){
       + (p.img ? '<img class="pimg" src="'+p.img+'" alt="">' : '<div class="pimg" style="display:flex;align-items:center;justify-content:center;font-size:38px">📦</div>')
       + "<h3 style='margin:8px 0 2px'>"+esc(p.name)+'</h3><div class="muted">'+esc(p.brand||"")+" • "+esc(p.unit||"পিস")+"</div>"
       + '<div class="price">'+money(S.customer ? p.wholesale : p.retail)+'</div><div class="muted">'+(p.stock>0 ? "স্টক: "+p.stock : "স্টক শেষ")+"</div>"
-      + '<div class="row"><button class="ghost" onclick="chgQty(\''+esc(String(p.id))+'\',-1)">−</button><b>'+(S.cart[String(p.id)]||0)+'</b><button class="btn" onclick="chgQty(\''+esc(String(p.id))+'\',1)">+ যোগ</button></div></div>'
+      + '<div class="row"><button class="ghost" onclick="chgQty(\''+esc(String(p.id))+'\',-1)">−</button><input type="number" inputmode="numeric" min="0" max="'+p.stock+'" value="'+(S.cart[String(p.id)]||0)+'" onchange="setQty(\''+esc(String(p.id))+'\',this.value)" onfocus="this.select()" style="width:64px;text-align:center;margin:0;padding:6px" aria-label="পরিমাণ"><button class="btn" onclick="chgQty(\''+esc(String(p.id))+'\',1)">+ যোগ</button></div></div>'
     ).join("") + "</div>"
   : '<div class="card">কোনো পণ্য পাওয়া যায়নি।</div>')
   + '<div class="card"><b>যোগাযোগ:</b> '+esc(DB.settings.address)+"<br>📞 "+esc(DB.settings.phone||"-")+"<br>"
@@ -251,6 +252,16 @@ function viewShop(){
 window.chgQty = (id, d) => {
   id = String(id);
   let q = (S.cart[id]||0) + d;
+  if(q <= 0) delete S.cart[id]; else S.cart[id] = q;
+  localStorage.setItem(CART_KEY, JSON.stringify(S.cart));
+  render();
+};
+/* বাল্ক অর্ডার: সংখ্যা লিখে পরিমাণ বসানো (যেমন ৫০/১০০) */
+window.setQty = (id, v) => {
+  id = String(id);
+  let q = Math.floor(Number(v)||0);
+  const p = DB.products.find(x => String(x.id) === id);
+  if(p && p.stock > 0 && q > p.stock) q = p.stock;
   if(q <= 0) delete S.cart[id]; else S.cart[id] = q;
   localStorage.setItem(CART_KEY, JSON.stringify(S.cart));
   render();
@@ -402,6 +413,10 @@ window.saveProfile = () => {
 $("themeBtn").onclick = () => { S.dark = !S.dark; localStorage.setItem(KEY+"_dark", S.dark?"1":"0"); applyHead(); };
 render();
 syncFromSheets().then(() => syncMySheetData());
+/* রিয়েল-টাইম: দোকান খোলা থাকলে Sheet থেকে নতুন ডেটা আনা (টাইপ করার সময় নয়) */
+const _isTyping = () => { const a = document.activeElement; return a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.tagName === "SELECT"); };
+setInterval(() => { if(document.visibilityState === "visible" && !_isTyping()) syncFromSheets(); }, 60000);
+document.addEventListener("visibilitychange", () => { if(!document.hidden && !_isTyping()) syncFromSheets(); });
 </script>
 </body>
 </html>
