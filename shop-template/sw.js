@@ -1,4 +1,4 @@
-const CACHE = 'sti-shop-v3';
+const CACHE = 'sti-shop-v4'; /* v4 2026-12-21: new shop files (bulk qty, realtime refresh, image sync) — old cache dropped */
 const ASSETS = ['./', './index.html', './admin.html', './manifest.json',
   './brand/sti-logo.png', './brand/sti-icon-192.png', './brand/sti-icon-512.png',
   './brand/favicon.png', './brand/sutr-robot-128.jpg', './brand/sutr-robot.jpg'];
