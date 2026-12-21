@@ -52,18 +52,22 @@ nav button{flex:1;background:none;color:var(--dim);border-radius:0;padding:10px 
 <nav id="bottomNav"></nav>
 <script>
 "use strict";
-/* ---- Service-worker takeover (FIX 2026-12-17, v3) ----
+/* ---- Service-worker takeover (v5, 2026-12-21) ----
    Returning browsers may still be controlled by the OLD service
    worker, which serves stale cached HTML that never registers the
    new worker. So on load: unregister EVERY existing registration
    first (old and new share the same ./sw.js URL, so the old one
-   cannot be told apart by scriptURL), then register ./sw.js v3
-   with updateViaCache:"none". v3's skipWaiting()+clients.claim()
-   then takes control; on controllerchange we reload ONCE so the
-   fresh page is served. The sessionStorage flag prevents a loop. */
+   cannot be told apart by scriptURL), then register ./sw.js v5
+   with updateViaCache:"none". v5 is NETWORK-FIRST (never serves a
+   cached page while the network works) and auto-deletes every old
+   cache on activate. v5's skipWaiting()+clients.claim() takes
+   control; on controllerchange we reload ONCE so the fresh page is
+   served. The sessionStorage flag prevents a loop. The registration
+   is also re-checked every 30s so a newer worker is picked up
+   without waiting for the next visit. */
 (function registerSW(){
   if(!("serviceWorker" in navigator)) return;
-  var RELOAD_FLAG = "sti_sw_v3_reload";
+  var RELOAD_FLAG = "sti_sw_v5_reload";
   navigator.serviceWorker.addEventListener("controllerchange", function(){
     if(!sessionStorage.getItem(RELOAD_FLAG)){
       sessionStorage.setItem(RELOAD_FLAG, "1");
@@ -76,7 +80,7 @@ nav button{flex:1;background:none;color:var(--dim);border-radius:0;padding:10px 
     }).then(function(){
       return navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" });
     }).then(function(reg){
-      if(reg && reg.update) reg.update().catch(function(){});
+      if(reg && reg.update){ reg.update().catch(function(){}); setInterval(function(){ reg.update().catch(function(){}); }, 30000); }
       console.log("SW registered", reg ? reg.scope : "");
     }).catch(function(e){ console.log("SW failed", e); });
   });
@@ -151,8 +155,21 @@ function mapSheetProducts(rows){
     name:String(r.name||""), brand:"", unit:"পিস", wholesale:Number(r.wholesale)||0, retail:Number(r.retail)||0,
     stock:Number(r.stock)||0, img:String(r.img||""), desc:"", active:String(r.status||"").toLowerCase().indexOf("out")<0 ? 1 : 0 })) };
 }
-let firstSyncDone = false; async function syncFromSheets(){
+let firstSyncDone = false; let sheetVersion = null;
+async function checkSheetVersion(){
+  /* রিয়েল-টাইম (v5, 2026-12-21): প্রতি ১০ সেকেন্ডে শুধু ভার্সন নম্বর চেক করা হয়;
+     অ্যাডমিন কিছু বদলালে (নাম/দাম/ছবি/স্টক) সার্ভার ভার্সন বেড়ে যায়, তখনই পুরো
+     ডেটা নতুন করে আনা হয় — তাই কাস্টমারের সাইটে চেঞ্জ ~১০ সেকেন্ডের মধ্যে দেখা যায়। */
   try {
+    const v = await sheetsGet("version");
+    const ver = v && v.version ? String(v.version) : null;
+    if(ver && sheetVersion && ver !== sheetVersion){ await syncFromSheets(); await syncMySheetData(); }
+    if(ver) sheetVersion = ver;
+  } catch(e){}
+}
+async function syncFromSheets(){
+  try {
+    try { const v = await sheetsGet("version"); if(v && v.version) sheetVersion = String(v.version); } catch(e){}
     const rows = await sheetsGet("products");
     if(Array.isArray(rows) && rows.length){ const m = mapSheetProducts(rows); DB.categories = m.cats; DB.products = m.prods; save(); }
     try { const st = await sheetsGet("settings");
@@ -416,6 +433,7 @@ syncFromSheets().then(() => syncMySheetData());
 /* রিয়েল-টাইম: দোকান খোলা থাকলে Sheet থেকে নতুন ডেটা আনা (টাইপ করার সময় নয়) */
 const _isTyping = () => { const a = document.activeElement; return a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.tagName === "SELECT"); };
 setInterval(() => { if(document.visibilityState === "visible" && !_isTyping()) syncFromSheets(); }, 60000);
+setInterval(() => { if(document.visibilityState === "visible" && !_isTyping()) checkSheetVersion(); }, 10000);
 document.addEventListener("visibilitychange", () => { if(!document.hidden && !_isTyping()) syncFromSheets(); });
 </script>
 </body>
